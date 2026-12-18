@@ -1,0 +1,13 @@
+# build output
+build/
+dist/
+obj/
+*.log
+# local tools and data
+.venv/
+.vs/
+shots/
+test_models/
+# libraries: downloaded by CMake; a local copy is used when present
+third_party/*
+!third_party/glad/
