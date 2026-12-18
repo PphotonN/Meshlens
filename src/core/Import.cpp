@@ -29,7 +29,7 @@ std::string WideToUtf8(const std::wstring& w) {
 }
 
 static void Configure(Assimp::Importer& imp, ImportMode mode) {
-    imp.SetPropertyBool(AI_CONFIG_IMPORT_FBX_PRESERVE_PIVOTS, false);
+    imp.SetPropertyBool(AI_CONFIG_IMPORT_FBX_PRESERVE_PIVOTS, true);   // exact FBX transforms; helpers are hidden in the UI
     imp.SetPropertyInteger(AI_CONFIG_PP_LBW_MAX_WEIGHTS, 4);
     imp.SetPropertyFloat(AI_CONFIG_PP_GSN_MAX_SMOOTHING_ANGLE, 80.f);
     imp.SetPropertyInteger(AI_CONFIG_PP_SBP_REMOVE, 0);

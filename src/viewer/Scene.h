@@ -103,6 +103,12 @@ struct NodeData {
     bool isBone = false, negativeScale = false;
     int camera = -1, light = -1;
     size_t subtreeTris = 0;
+    // FBX pivot helpers ("Name_$AssimpFbx$_PreRotation" etc.) stay in the node tree so transforms and
+    // animation are exact, but the UI shows the tree as authored: helpers hidden, their parts folded in.
+    bool helper = false;
+    int viewParent = -1, viewDepth = 0;
+    std::vector<int> viewChildren;
+    aiMatrix4x4 viewLocal;     // transform relative to viewParent, without the mesh-only Geometric parts
 };
 
 struct AnimInfo {
@@ -113,6 +119,7 @@ struct AnimInfo {
     std::vector<std::vector<int>> morphChannelMeshes; // per mMorphMeshAnim: affected meshes
     size_t keys = 0;
     unsigned maxKeys = 0;
+    unsigned animatedNodes = 0;   // distinct nodes as authored (FBX pivot helpers folded into their node)
     double fps = 0;            // estimated from key density
 };
 
@@ -133,6 +140,7 @@ struct Model {
     std::vector<TextureRecord> textures;
     std::vector<AnimInfo> anims;
     std::map<std::string, int> nodeByName;
+    size_t visibleNodes = 0;
     Box bounds;
     size_t totalVerts = 0, totalTris = 0, totalLines = 0, totalPoints = 0, totalMorphs = 0, bones = 0;
     int maxInfluences = 0;

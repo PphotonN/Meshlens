@@ -80,6 +80,40 @@ static void BuildNodes(Model& m, const aiNode* n, int parent, int depth) {
     for (unsigned i = 0; i < n->mNumChildren; ++i) BuildNodes(m, n->mChildren[i], idx, depth + 1);
 }
 
+static bool EndsWith(const std::string& s, const char* t) {
+    size_t n = strlen(t);
+    return s.size() >= n && s.compare(s.size() - n, n, t) == 0;
+}
+
+// Geometric Translation / Rotation / Scaling apply to the node's own mesh only; the matching inverse
+// helpers under the node cancel them for its children. Neither belongs to the node's own transform.
+static bool IsGeometricHelper(const std::string& s) {
+    return s.find("_$AssimpFbx$_Geometric") != std::string::npos;
+}
+
+static void BuildView(Model& m) {
+    const std::string tag = "_$AssimpFbx$_";
+    for (auto& n : m.nodes) n.helper = n.name.find(tag) != std::string::npos;
+    m.visibleNodes = 0;
+    for (int i = 0; i < (int)m.nodes.size(); ++i) {
+        NodeData& n = m.nodes[i];
+        if (n.helper) continue;
+        ++m.visibleNodes;
+        aiMatrix4x4 acc = n.local;
+        int p = n.parent;
+        while (p >= 0 && m.nodes[p].helper) {
+            if (!IsGeometricHelper(m.nodes[p].name)) acc = m.nodes[p].local * acc;
+            p = m.nodes[p].parent;
+        }
+        n.viewLocal = acc;
+        n.viewParent = p;
+        if (p >= 0) {
+            m.nodes[p].viewChildren.push_back(i);
+            n.viewDepth = m.nodes[p].viewDepth + 1;   // parents come first in the array
+        }
+    }
+}
+
 static void ComputeWorld(Model& m) {
     for (auto& n : m.nodes)
         n.world = n.parent >= 0 ? m.nodes[n.parent].world * n.animLocal : n.animLocal;
@@ -412,12 +446,17 @@ std::unique_ptr<Model> LoadModel(const std::wstring& path) {
         ai.tps = an->mTicksPerSecond > 0 ? an->mTicksPerSecond : 25.0;
         ai.durationTicks = an->mDuration;
         ai.seconds = ai.durationTicks / ai.tps;
+        std::set<std::string> animated;
         for (unsigned c = 0; c < an->mNumChannels; ++c) {
             const aiNodeAnim* ch = an->mChannels[c];
             ai.channelNode.push_back(FindNode(m, ch->mNodeName.C_Str()));
+            std::string base = ch->mNodeName.C_Str();
+            size_t h = base.find("_$AssimpFbx$_");
+            animated.insert(h == std::string::npos ? base : base.substr(0, h));
             ai.keys += ch->mNumPositionKeys + ch->mNumRotationKeys + ch->mNumScalingKeys;
             ai.maxKeys = std::max({ai.maxKeys, ch->mNumPositionKeys, ch->mNumRotationKeys, ch->mNumScalingKeys});
         }
+        ai.animatedNodes = (unsigned)animated.size();
         for (unsigned c = 0; c < an->mNumMorphMeshChannels; ++c) {
             const aiMeshMorphAnim* ch = an->mMorphMeshChannels[c];
             std::string nm = ch->mName.C_Str();
@@ -441,6 +480,7 @@ std::unique_ptr<Model> LoadModel(const std::wstring& path) {
     m.bones = boneNodes.size();
 
     ComputeWorld(m);
+    BuildView(m);
     for (auto& n : m.nodes) n.negativeScale = Det3(n.world) < 0;
     for (int i = (int)m.nodes.size() - 1; i >= 0; --i) {
         for (unsigned mi : m.nodes[i].meshes) if (mi < m.meshes.size()) m.nodes[i].subtreeTris += m.meshes[mi].tris.size() / 3;

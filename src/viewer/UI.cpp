@@ -409,7 +409,7 @@ static void PanelOverview(App& app) {
         Row("Dimensions", Dims(*m, m->bounds));
         bool z = app.rs.zUpOverride >= 0 ? app.rs.zUpOverride == 1 : m->zUp;
         Row("Up Axis", std::string(z ? "Z" : "Y") + (app.rs.zUpOverride < 0 ? Tr(" (авто)", " (auto)") : ""));
-        Row("Nodes", std::to_string(m->nodes.size()));
+        Row("Nodes", std::to_string(m->visibleNodes));
         ImGui::EndTable();
     }
 
@@ -445,9 +445,9 @@ static void NodeTree(App& app, int idx) {
     Model& m = *app.model;
     const NodeData& n = m.nodes[idx];
     ImGuiTreeNodeFlags fl = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_OpenOnDoubleClick | ImGuiTreeNodeFlags_SpanAvailWidth;
-    if (n.children.empty()) fl |= ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen;
+    if (n.viewChildren.empty()) fl |= ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen;
     if (app.selNode == idx) fl |= ImGuiTreeNodeFlags_Selected;
-    if (n.depth < 2) fl |= ImGuiTreeNodeFlags_DefaultOpen;
+    if (n.viewDepth < 2) fl |= ImGuiTreeNodeFlags_DefaultOpen;
     ImVec4 col = n.isBone ? kBone : !n.meshes.empty() ? ImGui::GetStyleColorVec4(ImGuiCol_Text) : kDim;
     ImGui::PushStyleColor(ImGuiCol_Text, col);
     std::string label = std::string(NodeGlyph(n)) + "  " + (n.name.empty() ? Tr("(без імені)", "(unnamed)") : n.name);
@@ -461,8 +461,8 @@ static void NodeTree(App& app, int idx) {
         ImGui::SameLine(ImGui::GetContentRegionMax().x - w - 4);
         ImGui::TextDisabled("%s", t.c_str());
     }
-    if (open && !n.children.empty()) {
-        for (int c : n.children) NodeTree(app, c);
+    if (open && !n.viewChildren.empty()) {
+        for (int c : n.viewChildren) NodeTree(app, c);
         ImGui::TreePop();
     }
 }
@@ -484,6 +484,7 @@ static void PanelHierarchy(App& app) {
     ImGui::BeginChild("tree", ImVec2(0, treeH), ImGuiChildFlags_Borders | ImGuiChildFlags_ResizeY);
     if (!f.empty()) {
         for (size_t i = 0; i < m->nodes.size(); ++i) {
+            if (m->nodes[i].helper) continue;
             std::string n = m->nodes[i].name;
             std::transform(n.begin(), n.end(), n.begin(), ::tolower);
             if (n.find(f) == std::string::npos) continue;
@@ -503,11 +504,11 @@ static void PanelHierarchy(App& app) {
     if (BeginProps("node")) {
         std::string type = n.isBone ? "Bone" : !n.meshes.empty() ? "Mesh" : n.camera >= 0 ? "Camera" : n.light >= 0 ? "Light" : "Empty";
         Row("Type", type);
-        Row("Parent", n.parent >= 0 ? m->nodes[n.parent].name : "—");
-        Row("Children", std::to_string(n.children.size()));
+        Row("Parent", n.viewParent >= 0 ? m->nodes[n.viewParent].name : "—");
+        Row("Children", std::to_string(n.viewChildren.size()));
         Row("Tris", HumanCount(n.subtreeTris) + Tr(" (з дочірніми)", " (incl. children)"));
         aiVector3D s, r, p;
-        n.local.Decompose(s, r, p);
+        n.viewLocal.Decompose(s, r, p);
         const float rd = 57.2957795f;
         Vec3Row("Location", p);
         Row("Rotation, °", G(r.x * rd) + "   " + G(r.y * rd) + "   " + G(r.z * rd));
@@ -1138,7 +1139,7 @@ static void PanelAnimation(App& app) {
                 if (ImGui::Selectable((a.name + "##a" + std::to_string(i)).c_str(), app.anim.clip == (int)i, ImGuiSelectableFlags_SpanAllColumns)) app.setClip((int)i);
                 ImGui::TableNextColumn(); ImGui::Text("%.2f", a.seconds);
                 ImGui::TableNextColumn(); if (a.fps > 0) ImGui::Text("%.0f", a.fps); else ImGui::TextDisabled("—");
-                ImGui::TableNextColumn(); ImGui::Text("%u", a.src->mNumChannels + a.src->mNumMorphMeshChannels + a.src->mNumMeshChannels);
+                ImGui::TableNextColumn(); ImGui::Text("%u", a.animatedNodes + a.src->mNumMorphMeshChannels + a.src->mNumMeshChannels);
             }
             ImGui::EndTable();
         }
@@ -1147,7 +1148,7 @@ static void PanelAnimation(App& app) {
             if (BeginProps("clip")) {
                 Row("Ticks / sec", G(a.tps));
                 Row("Duration", Fmt(Tr("%.3f с (%.0f ticks)", "%.3f s (%.0f ticks)"), a.seconds, a.durationTicks));
-                Row("Node Channels", std::to_string(a.src->mNumChannels));
+                Row("Node Channels", std::to_string(a.animatedNodes));
                 Row("Morph Channels", std::to_string(a.src->mNumMorphMeshChannels));
                 Row("Keyframes", HumanCount(a.keys));
                 if (a.fps > 0) Row("Key Rate", Fmt("≈%.0f FPS (%u keys)", a.fps, a.maxKeys));
