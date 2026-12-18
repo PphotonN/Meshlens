@@ -15,7 +15,15 @@ jobs:
       - uses: actions/checkout@v4
       - name: Installer
         shell: pwsh
-        run: ./installer/build-installer.ps1
+        run: |
+          $ok = $true
+          try { ./installer/build-installer.ps1 *>&1 | Tee-Object -FilePath build.log }
+          catch { $ok = $false; "throw: $_" | Out-File -Append build.log; "$_" }
+          if (-not $ok) {
+            # compiler and CMake errors as annotations, readable without the full log
+            Select-String -Path build.log -Pattern 'error|CMake Error|failed|Missing|throw' | Select-Object -First 20 | ForEach-Object { "::error::$($_.Line.Trim())" }
+            exit 1
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: Meshlens-Setup

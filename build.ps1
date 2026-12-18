@@ -1,5 +1,5 @@
 # Builds Meshlens (Release) into build\Release: Meshlens.exe, MeshlensThumb.dll, MeshlensThumbTest.exe.
-# Needs Visual Studio 2022 with "Desktop development with C++". CMake is taken from PATH, from
+# Needs Visual Studio 2022 or newer with "Desktop development with C++". CMake is taken from PATH, from
 # Visual Studio, or (last resort) installed with pip into .venv. Libraries are downloaded on the first run.
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
@@ -20,7 +20,8 @@ if (-not $cmake) {
     }
     $cmake = "$venv\Scripts\cmake.exe"
 }
-& $cmake -S . -B build -G 'Visual Studio 17 2022' -A x64
+# no -G: CMake takes the newest Visual Studio it finds (2022, 2026, ...); an existing build keeps its own
+& $cmake -S . -B build -A x64
 if ($LASTEXITCODE -ne 0) { throw 'CMake configure failed' }
 & $cmake --build build --config Release --target Meshlens MeshlensThumb MeshlensThumbTest -- /m /v:minimal /nologo
 if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
