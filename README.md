@@ -16,6 +16,7 @@
 
 - **Opens the game formats**, through [Assimp](https://github.com/assimp/assimp): FBX, glTF/GLB, OBJ, DAE, 3DS, STL, PLY, 3MF, X, MS3D, MD2/MD3/MD5, MDL, SMD, B3D, LWO, ASE, AC, OFF, IQM, X3D, PMX and more.
 - **Thumbnails in Explorer** for all these formats, drawn with the model's textures. Uninstalling gives back the thumbnails of whatever program had them before.
+- **Transform as Unity will import it** at the top of Overview (FBX): Position, Rotation and Scale of the prefab root, or of the selected object, exactly as Unity's Inspector shows them — File Scale, axis conversion, left-handed mirroring, pivots, the first animation frame, even the familiar −89.98° — plus a verdict: a rotated or scaled root, objects with Rotation X ±90° (export without Apply Transform), mirrored objects. Checked against Unity 2022.3 on 166 objects from 14 FBX files.
 - **Overview** with what you check most often: tris, verts, faces in the file (quads and n-gons), meshes, materials, textures, bones, animations, blend shapes, dimensions in real units, and checks:
   inside-out meshes, normals against their faces, zero normals, mirrored scale, missing textures, meshes without UVs, more than 4 bone influences, degenerate triangles, UVs outside 0–1.
 - **Hierarchy**: the node tree (mesh, bone, camera, light), transforms, metadata and user properties.

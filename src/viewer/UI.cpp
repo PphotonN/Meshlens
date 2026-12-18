@@ -351,6 +351,114 @@ static void StatCard(const char* label, const std::string& value) {
     ImGui::PopFont();
 }
 
+// ------------------------------------------------------------------ Unity transform
+static std::string UF(float v) {
+    if (std::fabs(v) < 5e-6f) v = 0;
+    std::string s = Fmt("%.6g", v);
+    return s == "-0" ? "0" : s;
+}
+
+static bool Near(float a, float b, float eps) { return std::fabs(a - b) <= eps; }
+
+static void XyzRow(const char* label, const aiVector3D& v, bool flag) {
+    static const ImVec4 axisCol[3] = {ImVec4(0.93f, 0.36f, 0.36f, 1), ImVec4(0.45f, 0.80f, 0.35f, 1), ImVec4(0.38f, 0.60f, 0.98f, 1)};
+    static const char* axis[3] = {"X", "Y", "Z"};
+    ImGui::TableNextRow();
+    ImGui::TableNextColumn();
+    ImGui::TextDisabled("%s", label);
+    for (int i = 0; i < 3; ++i) {
+        ImGui::TableNextColumn();
+        ImGui::TextColored(axisCol[i], "%s", axis[i]);
+        ImGui::SameLine(0, Em(0.35f));
+        std::string t = UF(v[i]);
+        if (flag) ImGui::TextColored(kYellow, "%s", t.c_str());
+        else ImGui::TextUnformatted(t.c_str());
+    }
+}
+
+static void UnityTransformSection(App& app, const Model& m) {
+    static const Model* cachedFor = nullptr;
+    static std::wstring cachedPath;
+    static UnityImport u;
+    if (cachedFor != &m || cachedPath != m.path) { u = ComputeUnityImport(m, 1 << 20); cachedFor = &m; cachedPath = m.path; }
+
+    ImGui::SeparatorText("Transform · Unity");
+    if (!u.supported) {
+        ImGui::TextDisabled(Tr("Трансформи як у Unity рахуються для FBX.", "Unity transforms are computed for FBX."));
+        ImGui::Spacing();
+        return;
+    }
+    // The selected object, else the prefab root.
+    const UnityXform* x = &u.items[0];
+    if (app.selNode >= 0)
+        for (auto& it : u.items) if (it.node == app.selNode) { x = &it; break; }
+    bool isRoot = x == &u.items[0];
+    ImGui::TextUnformatted(x->name.c_str());
+    ImGui::SameLine();
+    ImGui::TextDisabled("%s", isRoot ? Tr("· корінь префаба", "· prefab root") : Tr("· вибраний об'єкт", "· selected object"));
+
+    bool rotOff = !(Near(x->rot.x, 0, 0.01f) && Near(x->rot.y, 0, 0.01f) && Near(x->rot.z, 0, 0.01f));
+    bool scaleOff = !(Near(x->scale.x, 1, 1e-4f) && Near(x->scale.y, 1, 1e-4f) && Near(x->scale.z, 1, 1e-4f));
+    if (ImGui::BeginTable("unityxf", 4, ImGuiTableFlags_SizingStretchSame)) {
+        ImGui::TableSetupColumn("k", ImGuiTableColumnFlags_WidthFixed, Em(5.2f));
+        XyzRow("Position", x->pos, false);
+        XyzRow("Rotation", x->rot, isRoot && rotOff);
+        XyzRow("Scale", x->scale, isRoot && scaleOff);
+        ImGui::EndTable();
+    }
+
+    // Verdict for the whole file.
+    const UnityXform& root = u.items[0];
+    bool rootRot = !(Near(root.rot.x, 0, 0.01f) && Near(root.rot.y, 0, 0.01f) && Near(root.rot.z, 0, 0.01f));
+    bool rootScale = !(Near(root.scale.x, 1, 1e-4f) && Near(root.scale.y, 1, 1e-4f) && Near(root.scale.z, 1, 1e-4f));
+    int scaled = 0, mirrored = 0, axisFix = 0;
+    float scaleExample = 1;
+    for (size_t i = 1; i < u.items.size(); ++i) {
+        const UnityXform& it = u.items[i];
+        const NodeData& n = m.nodes[it.node];
+        if (n.isBone || n.camera >= 0 || n.light >= 0) continue;
+        if (it.scale.x < 0 || it.scale.y < 0 || it.scale.z < 0) ++mirrored;
+        else if (!(Near(it.scale.x, 1, 1e-4f) && Near(it.scale.y, 1, 1e-4f) && Near(it.scale.z, 1, 1e-4f))) { if (!scaled) scaleExample = it.scale.x; ++scaled; }
+        if (!n.meshes.empty() && Near(std::fabs(it.rot.x), 90, 0.05f) && Near(it.rot.y, 0, 0.05f) && Near(it.rot.z, 0, 0.05f)) ++axisFix;
+    }
+    bool clean = !rootRot && !rootScale && !mirrored && !axisFix;   // a scaled child is normal, only reported
+    if (clean)
+        ImGui::TextColored(kGreen, "%s", Tr("✓ Unity отримає модель без зайвого повороту й масштабу", "✓ Unity will get the model with no extra rotation or scale"));
+    if (rootRot) {
+        std::string t = Tr("Корінь у Unity повернуто: ", "The root is rotated in Unity: ") + UF(root.rot.x) + " / " + UF(root.rot.y) + " / " + UF(root.rot.z) + "°. " +
+                        Tr("Експортуйте з Apply Transform (Blender) або увімкніть Bake Axis Conversion в Unity.", "Export with Apply Transform (Blender) or turn on Bake Axis Conversion in Unity.");
+        ImGui::PushTextWrapPos(0); ImGui::TextColored(kYellow, "● %s", t.c_str()); ImGui::PopTextWrapPos();
+    }
+    if (rootScale) {
+        std::string t = Tr("Scale кореня ", "Root Scale ") + UF(root.scale.x) + " " + UF(root.scale.y) + " " + UF(root.scale.z) +
+                        Tr(": одиниці експорту не збігаються з Unity (Apply Scalings → FBX All у Blender).", ": the export units do not match Unity (Apply Scalings → FBX All in Blender).");
+        ImGui::PushTextWrapPos(0); ImGui::TextColored(kYellow, "● %s", t.c_str()); ImGui::PopTextWrapPos();
+    }
+    if (axisFix) {
+        std::string t = std::to_string(axisFix) + Tr(" об'єкт(ів) з Rotation X ±90°: типова ознака експорту без Apply Transform.", " object(s) with Rotation X ±90°: the usual sign of an export without Apply Transform.");
+        ImGui::PushTextWrapPos(0); ImGui::TextColored(kYellow, "● %s", t.c_str()); ImGui::PopTextWrapPos();
+    }
+    if (scaled) {
+        std::string t = std::to_string(scaled) + Tr(" об'єкт(ів) зі Scale ≠ 1 (напр. ", " object(s) with Scale ≠ 1 (e.g. ") + UF(scaleExample) + ").";
+        ImGui::PushTextWrapPos(0); ImGui::TextColored(kBlue, "● %s", t.c_str()); ImGui::PopTextWrapPos();
+    }
+    if (mirrored) {
+        std::string t = std::to_string(mirrored) + Tr(" об'єкт(ів) з від'ємним Scale (дзеркальні).", " object(s) with negative Scale (mirrored).");
+        ImGui::PushTextWrapPos(0); ImGui::TextColored(kYellow, "● %s", t.c_str()); ImGui::PopTextWrapPos();
+    }
+    std::string units;
+    double cm = u.fileScale * 100;
+    if (std::fabs(cm - 1) < 1e-6) units = "cm";
+    else if (std::fabs(cm - 100) < 1e-4) units = "m";
+    else if (std::fabs(cm - 0.1) < 1e-6) units = "mm";
+    else if (std::fabs(cm - 2.54) < 1e-4) units = "inch";
+    else if (std::fabs(cm - 30.48) < 1e-3) units = "ft";
+    std::string info = "File Scale " + UF((float)u.fileScale) + (units.empty() ? "" : " (" + units + ")");
+    if (u.axisConverted) info += Tr(" · файл не Y-up, Unity повертає об'єкти верхнього рівня", " · the file is not Y-up, Unity rotates the top-level objects");
+    ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", info.c_str()); ImGui::PopTextWrapPos();
+    ImGui::Spacing();
+}
+
 static void PanelOverview(App& app) {
     Model* m = app.model.get();
     if (!m) {
@@ -386,6 +494,7 @@ static void PanelOverview(App& app) {
     ImGui::TextDisabled(Tr("%s · %s · %.2f с", "%s · %s · %.2f s"), m->imp.formatName.c_str(), HumanBytes((double)m->fileSize).c_str(), m->imp.loadSeconds);
     if (!m->generator.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("Generator: %s", m->generator.c_str()); ImGui::PopTextWrapPos(); }
     ImGui::Spacing();
+    UnityTransformSection(app, *m);
 
     int cols = ImGui::GetContentRegionAvail().x > Em(24) ? 3 : 2;
     if (ImGui::BeginTable("cards", cols, ImGuiTableFlags_SizingStretchSame)) {

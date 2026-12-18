@@ -380,6 +380,31 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     int argc = 0;
     wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
 
+    // Test hook: Meshlens.exe --unity-dump model.fbx out.txt  (transforms as Unity will import them)
+    if (argc >= 4 && std::wstring(argv[1]) == L"--unity-dump") {
+        auto model = LoadModel(argv[2]);
+        FILE* f = _wfopen(argv[3], L"wb");
+        if (!f) return 2;
+        auto num = [](float v) {
+            char b[32];
+            snprintf(b, sizeof b, "%.5f", std::fabs(v) < 5e-6f ? 0.f : v);
+            std::string t = b;
+            while (!t.empty() && t.back() == '0') t.pop_back();
+            if (!t.empty() && t.back() == '.') t.pop_back();
+            return t == "-0" ? std::string("0") : t;
+        };
+        auto v3 = [&](const aiVector3D& v) { return num(v.x) + " " + num(v.y) + " " + num(v.z); };
+        if (model && model->error.empty()) {
+            UnityImport u = ComputeUnityImport(*model, 2);
+            fprintf(f, "fileScale %s axisConverted %d\n", num((float)u.fileScale).c_str(), (int)u.axisConverted);
+            for (auto& x : u.items)
+                fprintf(f, "%s%s | P %s | R %s | S %s | #%d\n", std::string(x.depth * 2, ' ').c_str(), x.name.c_str(),
+                        v3(x.pos).c_str(), v3(x.rot).c_str(), v3(x.scale).c_str(), x.node);
+        } else fprintf(f, "error\n");
+        fclose(f);
+        return 0;
+    }
+
     if (!glfwInit()) return 1;
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
@@ -480,6 +505,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
             else if (k == L"anim") app.setClip((int)v);
             else if (k == L"t") { app.anim.time = v; app.poseDirty = true; }
             else if (k == L"node") app.selNode = (int)v;
+            else if (k == L"frame") app.frameSelection();
             else if (k == L"mesh") app.selMesh = (int)v;
             else if (k == L"matflash") { app.matFlash = app.selMaterial = (int)v; app.matFlashT = -1; }
             else if (k == L"tex") app.viewTexture = (int)v;

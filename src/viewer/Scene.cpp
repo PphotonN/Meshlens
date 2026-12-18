@@ -5,6 +5,8 @@
 #include <filesystem>
 #include <future>
 #include <set>
+#include <functional>
+#include <algorithm>
 #include <cstring>
 #include <cstdio>
 
@@ -117,6 +119,158 @@ static void BuildView(Model& m) {
 static void ComputeWorld(Model& m) {
     for (auto& n : m.nodes)
         n.world = n.parent >= 0 ? m.nodes[n.parent].world * n.animLocal : n.animLocal;
+}
+
+// ------------------------------------------------------------------ Unity view
+static aiVector3D UnityEuler(const aiMatrix4x4& r) {
+    // Unity: R = Ry * Rx * Rz. Unity keeps a float quaternion and converts it to Euler angles in
+    // float, which is where the familiar -89.98 instead of -90 comes from; do the same.
+    aiMatrix3x3 r3(r);
+    aiQuaternion q(r3);
+    q.Normalize();
+    aiMatrix3x3 f = q.GetMatrix();
+    const float rd = 57.29578f;
+    float sx = std::clamp(-f.b3, -1.f, 1.f);
+    aiVector3D e;
+    e.x = std::asin(sx) * rd;
+    if (std::fabs(sx) > 0.9999999f) {   // gimbal lock: Unity puts the whole turn into Y
+        e.y = std::atan2(-f.c1, f.a1) * rd;
+        e.z = 0;
+    } else {
+        e.y = std::atan2(f.a3, f.c3) * rd;
+        e.z = std::atan2(f.b1, f.b2) * rd;
+    }
+    for (float* v : {&e.x, &e.y, &e.z}) { if (std::fabs(*v) < 5e-6f) *v = 0; }
+    return e;
+}
+
+// post: extra rotation Unity applies to cameras / lights (their FBX forward axis differs from Unity's +Z)
+static void UnityDecompose(const aiMatrix4x4& m, UnityXform& x, const aiMatrix4x4* post) {
+    x.pos = aiVector3D(m.a4, m.b4, m.c4);
+    aiVector3D col[3] = {{m.a1, m.b1, m.c1}, {m.a2, m.b2, m.c2}, {m.a3, m.b3, m.c3}};
+    aiVector3D s(col[0].Length(), col[1].Length(), col[2].Length());
+    float det = (col[0] ^ col[1]) * col[2];
+    if (det < 0) {   // mirrored: put the minus on the axis that leaves the simplest rotation
+        int flip = 0;
+        float best = -1e9f;
+        for (int k = 0; k < 3; ++k) {
+            float tr = 0;
+            for (int j = 0; j < 3; ++j) tr += (j == k ? -1.f : 1.f) * col[j][j] / std::max(s[j], 1e-20f);
+            if (tr > best) { best = tr; flip = k; }
+        }
+        s[flip] = -s[flip];
+    }
+    aiMatrix4x4 r;
+    for (int j = 0; j < 3; ++j) {
+        aiVector3D c = col[j] / (std::fabs(s[j]) > 1e-20f ? s[j] : 1.f);
+        r[0][j] = c.x; r[1][j] = c.y; r[2][j] = c.z;
+    }
+    if (post) r = r * *post;
+    x.scale = s;
+    x.rot = UnityEuler(r);
+}
+
+static bool EndsWithStr(const std::string& s, const char* t) {
+    size_t n = strlen(t);
+    return s.size() >= n && s.compare(s.size() - n, n, t) == 0;
+}
+
+UnityImport ComputeUnityImport(const Model& m, int maxDepth) {
+    UnityImport u;
+    if (!m.isFbx || m.nodes.empty()) return u;
+    u.supported = true;
+    u.fileScale = m.unitScale > 0 ? m.unitScale / 100.0 : 0.01;
+    u.axisConverted = !m.fbxAxis.IsIdentity();
+    const float k = (float)u.fileScale;
+    const size_t N = m.nodes.size();
+
+    // Animated properties: Unity shows their value at the start of the first take.
+    std::vector<aiMatrix4x4> L(N);
+    for (size_t i = 0; i < N; ++i) L[i] = m.nodes[i].local;
+    if (!m.anims.empty()) {
+        const AnimInfo& ai = m.anims[0];
+        const aiAnimation* an = ai.src;
+        for (unsigned c = 0; c < an->mNumChannels; ++c) {
+            int ni = ai.channelNode[c];
+            if (ni < 0) continue;
+            const aiNodeAnim* ch = an->mChannels[c];
+            aiVector3D bs, bp;
+            aiQuaternion br;
+            m.nodes[ni].local.Decompose(bs, br, bp);
+            if (ch->mNumPositionKeys) bp = ch->mPositionKeys[0].mValue;
+            if (ch->mNumRotationKeys) br = ch->mRotationKeys[0].mValue;
+            if (ch->mNumScalingKeys) bs = ch->mScalingKeys[0].mValue;
+            L[ni] = aiMatrix4x4(bs, br, bp);
+        }
+    }
+
+    // Per real node: its own transform (pivot helpers folded in, mesh-only Geometric parts left out)
+    // and its rotation pivot point in its own frame; Unity moves the object's origin to that point.
+    std::vector<aiMatrix4x4> own(N);
+    std::vector<aiVector3D> pivot(N);
+    for (size_t i = 0; i < N; ++i) {
+        if (m.nodes[i].helper) continue;
+        aiMatrix4x4 acc = L[i], afterPivot = L[i];
+        bool pivotSeen = false;
+        for (int p = m.nodes[i].parent; p >= 0 && m.nodes[p].helper; p = m.nodes[p].parent) {
+            const std::string& nm = m.nodes[p].name;
+            if (nm.find("_$AssimpFbx$_Geometric") != std::string::npos) continue;
+            if (EndsWithStr(nm, "_$AssimpFbx$_RotationPivot")) {
+                pivotSeen = true;
+                aiMatrix4x4 inv = afterPivot;
+                inv.Inverse();
+                pivot[i] = aiVector3D(inv.a4, inv.b4, inv.c4);
+            }
+            acc = L[p] * acc;
+            if (!pivotSeen) afterPivot = L[p] * afterPivot;
+        }
+        own[i] = acc;
+    }
+    aiMatrix4x4 mirror;
+    mirror.a1 = -1;
+    aiMatrix4x4 camPost, lightPost;
+    aiMatrix4x4::RotationY(-1.57079632679f, camPost);
+    aiMatrix4x4::RotationX(1.57079632679f, lightPost);
+
+    auto unityLocal = [&](int n, bool top) {
+        aiMatrix4x4 l = own[n];
+        aiMatrix4x4 t;
+        aiMatrix4x4::Translation(pivot[n], t);
+        l = l * t;
+        int vp = m.nodes[n].viewParent;
+        if (vp >= 0) { aiMatrix4x4::Translation(-pivot[vp], t); l = t * l; }
+        if (top) l = m.fbxAxis * L[0] * l;
+        l.a4 *= k; l.b4 *= k; l.c4 *= k;
+        return mirror * l * mirror;
+    };
+    auto post = [&](int n) -> const aiMatrix4x4* {
+        if (m.nodes[n].camera >= 0) return &camPost;
+        if (m.nodes[n].light >= 0) return &lightPost;
+        return nullptr;
+    };
+    std::string stem = fs::path(m.path).stem().u8string();
+    std::function<void(int, int)> walk = [&](int n, int depth) {
+        UnityXform x;
+        x.node = n; x.name = m.nodes[n].name; x.depth = depth;
+        UnityDecompose(unityLocal(n, m.nodes[n].viewParent == 0), x, post(n));
+        u.items.push_back(x);
+        if (depth < maxDepth) for (int c : m.nodes[n].viewChildren) walk(c, depth + 1);
+    };
+    const auto& top = m.nodes[0].viewChildren;
+    if (top.size() == 1) {
+        // Unity folds a single top-level object into the prefab root, keeping its transform.
+        UnityXform x;
+        x.node = top[0]; x.name = stem; x.depth = 0;
+        UnityDecompose(unityLocal(top[0], true), x, post(top[0]));
+        u.items.push_back(x);
+        if (maxDepth >= 1) for (int c : m.nodes[top[0]].viewChildren) walk(c, 1);
+    } else {
+        UnityXform root;
+        root.name = stem; root.scale = aiVector3D(1, 1, 1);
+        u.items.push_back(root);
+        if (maxDepth >= 1) for (int c : top) walk(c, 1);
+    }
+    return u;
 }
 
 static int FindNode(const Model& m, const std::string& name) {
@@ -400,6 +554,21 @@ std::unique_ptr<Model> LoadModel(const std::wstring& path) {
         double us = 0; float usf = 0;
         if (sc->mMetaData->Get("UnitScaleFactor", us)) m.unitScale = us;
         else if (sc->mMetaData->Get("UnitScaleFactor", usf)) m.unitScale = usf;
+        m.isFbx = m.imp.formatName.find("FBX") != std::string::npos;
+        if (m.isFbx) {
+            int up = 1, upS = 1, fr = 2, frS = 1, co = 0, coS = 1;
+            sc->mMetaData->Get("UpAxis", up); sc->mMetaData->Get("UpAxisSign", upS);
+            sc->mMetaData->Get("FrontAxis", fr); sc->mMetaData->Get("FrontAxisSign", frS);
+            sc->mMetaData->Get("CoordAxis", co); sc->mMetaData->Get("CoordAxisSign", coS);
+            if (up >= 0 && up < 3 && fr >= 0 && fr < 3 && co >= 0 && co < 3 && up != fr && up != co && fr != co) {
+                aiMatrix4x4 c;   // rows: target X / Y / Z expressed in file axes
+                for (int k = 0; k < 3; ++k) c[0][k] = c[1][k] = c[2][k] = 0;
+                c[0][co] = (float)(coS < 0 ? -1 : 1);
+                c[1][up] = (float)(upS < 0 ? -1 : 1);
+                c[2][fr] = (float)(frS < 0 ? -1 : 1);
+                m.fbxAxis = c;
+            }
+        }
         aiString g;
         if (sc->mMetaData->Get("SourceAsset_Generator", g)) m.generator = g.C_Str();
         else if (sc->mMetaData->Get("Original_ApplicationName", g)) m.generator = g.C_Str();

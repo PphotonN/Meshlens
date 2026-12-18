@@ -147,6 +147,8 @@ struct Model {
     size_t missingTextures = 0, flippedFaces = 0, degenerateFaces = 0;
     bool zUp = false;
     double unitScale = 0;       // FBX UnitScaleFactor (cm per unit), 0 = unknown
+    bool isFbx = false;
+    aiMatrix4x4 fbxAxis;        // file axis system -> Y-up right-handed (X right, Z front)
     std::string generator;
     std::vector<Warning> warnings;
     std::string error;
@@ -155,6 +157,25 @@ struct Model {
 
 // Runs on a worker thread: import + all CPU processing + texture decode.
 std::unique_ptr<Model> LoadModel(const std::wstring& path);
+
+// ---- Transforms as Unity's Inspector will show them after importing the file (FBX only).
+// Unity reads FBX through the FBX SDK: the file's axis system is converted to Y-up on the top-level
+// objects, positions are scaled by File Scale (UnitScaleFactor / 100, "Convert Units"), the scale
+// keeps the file's values, and X is mirrored into Unity's left-handed space. A single top-level
+// object becomes the prefab root and keeps its transform.
+struct UnityXform {
+    int node = -1;              // -1: the prefab root Unity adds itself (identity)
+    std::string name;
+    int depth = 0;
+    aiVector3D pos, rot, scale; // rot: Inspector Euler angles, degrees, -180..180
+};
+struct UnityImport {
+    bool supported = false;     // FBX
+    double fileScale = 1;       // Unity "File Scale"
+    bool axisConverted = false; // file is not Y-up: Unity rotates the top-level objects
+    std::vector<UnityXform> items; // prefab root first, then its children (depth 1), ...
+};
+UnityImport ComputeUnityImport(const Model& m, int maxDepth);
 
 // Main thread, GL context current.
 void UploadModel(Model& m);

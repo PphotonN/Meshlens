@@ -11,6 +11,7 @@ The first public release of Meshlens.
 - View modes Wireframe, Matcap, Base Color, Render, Normals, UV Checker, Vertex Color, and a wireframe overlay.
 - UV editor: unwrap over any texture or a UV checker (256–4K), channels, choice of the UV set the textures use.
 - Animation clips, skeleton and blend shape sliders.
+- Transform · Unity at the top of Overview: the prefab root's (or the selected object's) Position / Rotation / Scale as Unity's Inspector will show them, with a verdict on rotated or scaled roots and Blender-style ±90° objects.
 - Exact FBX transforms: Pre/Post Rotation, pivots and Geometric Transform are applied as in the FBX SDK, so 3ds Max exports no longer lie on their side. Pivot helper nodes are hidden in the hierarchy.
 - Fly mode as in Unity's Scene view: hold the right button, WASD / Q / E, Shift, wheel for speed. Panning is on the middle button (or Ctrl + left).
 - English and Ukrainian; units as in the file or mm / cm / m / in; system accent colour and theme; the window remembers its place and stays on screen.
