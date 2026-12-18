@@ -9,6 +9,7 @@ The first public release of Meshlens.
 - Overview, Hierarchy, Meshes, Materials, UV and Animation panels; checks for inside-out meshes, bad normals, mirrored scale, missing textures, missing UVs, too many bone influences, degenerate triangles and UVs outside 0–1.
 - PBR rendering with image-based lighting, soft shadows and the Khronos PBR Neutral tone mapper; back faces in red; silhouette outline for the selection; clicking a material highlights its meshes.
 - View modes Wireframe, Matcap, Base Color, Render, Normals, UV Checker, Vertex Color, and a wireframe overlay.
+- Default viewer: Setup asks for it, and the settings menu has a button with the current state (formats that open in Meshlens). Free formats are taken directly; the rest go through Settings → Default apps, where Meshlens is listed with its Capabilities.
 - UV editor: unwrap over any texture or a UV checker (256–4K), channels, choice of the UV set the textures use.
 - Animation clips, skeleton and blend shape sliders.
 - Transform · Unity at the top of Overview: the prefab root's (or the selected object's) Position / Rotation / Scale as Unity's Inspector will show them, with a verdict on rotated or scaled roots and Blender-style ±90° objects.

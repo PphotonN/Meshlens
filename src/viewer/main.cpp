@@ -1,3 +1,4 @@
+#include "Assoc.h"
 #include "App.h"
 #include <glad/glad.h>
 #include <GLFW/glfw3.h>
@@ -379,6 +380,12 @@ static void SaveWindowPlacement(HWND hwnd, const RECT& normal) {
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     int argc = 0;
     wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+
+    // Setup runs this when "default viewer" is ticked; the settings button does the same.
+    if (argc >= 2 && std::wstring(argv[1]) == L"--make-default") {
+        AssocState s = MakeDefault(true);
+        return s.ours == s.total ? 0 : 1;
+    }
 
     // Test hook: Meshlens.exe --unity-dump model.fbx out.txt  (transforms as Unity will import them)
     if (argc >= 4 && std::wstring(argv[1]) == L"--unity-dump") {

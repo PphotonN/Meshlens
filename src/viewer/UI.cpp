@@ -1,5 +1,6 @@
 #include "Version.h"
 #include "App.h"
+#include "Assoc.h"
 #include <glad/glad.h>
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -1477,6 +1478,25 @@ static void ViewportToolbar(App& app) {
             ImGui::Separator();
             ImGui::TextDisabled(Tr("ЛКМ — обертання, СКМ — зсув, колесо — масштаб,\nподвійний клік — кадр, Shift+ЛКМ — поворот світла.\nПКМ — політ: WASD, Q / E вниз / вгору,\nShift швидше, колесо — швидкість.",
                                    "LMB orbit, MMB pan, wheel zoom,\ndouble-click frame, Shift+LMB rotate light.\nRMB fly: WASD, Q / E down / up,\nShift faster, wheel speed."));
+            ImGui::Separator();
+            {
+                // a few registry reads; refreshed while the menu is open, so a choice made in Settings shows up
+                static AssocState as;
+                static double asTime = -10;
+                if (ImGui::GetTime() - asTime > 1.5) { as = QueryAssoc(); asTime = ImGui::GetTime(); }
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextDisabled("%s", Tr("Типовий переглядач", "Default viewer"));
+                ImGui::SameLine();
+                if (as.ours == as.total && as.total > 0) ImGui::TextColored(ImVec4(0.35f, 0.75f, 0.4f, 1), Tr("✓ для всіх форматів", "✓ for all formats"));
+                else ImGui::Text(Tr("%d з %d форматів", "%d of %d formats"), as.ours, as.total);
+                ImGui::BeginDisabled(!as.registered || as.ours == as.total);
+                if (ImGui::Button(Tr("Зробити Meshlens типовим…", "Make Meshlens the default…"))) { as = MakeDefault(true); asTime = ImGui::GetTime(); }
+                ImGui::EndDisabled();
+                Tip(as.registered
+                    ? Tr("Вільні формати Meshlens бере одразу. Ті, що ви раніше віддали іншій програмі, Windows дозволяє змінити лише в Параметрах: відкриється сторінка Meshlens у «Програми за замовчуванням».",
+                         "Free formats are taken at once. Formats you gave to another program can only be changed in Settings: Meshlens's page in Default apps opens.")
+                    : Tr("Доступно у встановленій версії (через Meshlens-Setup).", "Available in the installed version (through Meshlens-Setup)."));
+            }
             ImGui::Separator();
             ImGui::TextDisabled("Meshlens %s %s", Tr("версія", "version"), MESHLENS_VERSION);
             ImGui::EndPopup();

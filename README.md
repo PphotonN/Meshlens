@@ -41,6 +41,7 @@ Download `Meshlens-Setup-1.0.0.exe` from [Releases](https://github.com/PphotonN/
 
 - It installs for your account only, without administrator rights, into `%LOCALAPPDATA%\Programs\Meshlens`.
 - It registers the Explorer thumbnails (you can untick them) and *Open with → Meshlens*, and adds a Start menu shortcut.
+- It asks whether to open 3D files in Meshlens by default (also in the viewer: ⚙ → *Make Meshlens the default…*). Windows lets a program take only the formats nobody chose yet; for formats you gave to another program, Settings → Default apps opens on Meshlens's page, where you confirm. Uninstalling gives those formats back.
 - Explorer is never restarted. Thumbnails that Windows has already cached refresh as Windows renews its cache.
 - The installer is not signed yet, so Windows SmartScreen may warn the first time: choose *More info → Run anyway*.
 - To open models with a double click: right-click a file → *Open with* → *Meshlens* → *Always*. Windows does not let programs make themselves the default.
@@ -71,7 +72,7 @@ Visual Studio 2022 with *Desktop development with C++*. The libraries (Assimp 6.
 .\Build.cmd installer   # dist\installer\Meshlens-Setup-<version>.exe
 ```
 
-The installer is compiled with the C# compiler that ships with Windows, so nothing else is needed. `Meshlens-Setup-<version>.exe /S` installs silently; `/D=<folder>`, `/NOTHUMBS` and `/NOLAUNCH` change the defaults.
+The installer is compiled with the C# compiler that ships with Windows, so nothing else is needed. `Meshlens-Setup-<version>.exe /S` installs silently; `/D=<folder>`, `/NOTHUMBS` and `/NOLAUNCH` change the defaults, `/DEFAULT` also makes Meshlens the default viewer.
 
 Layout: `src/core` import and image decoding, `src/viewer` the application (GLFW, OpenGL 3.3, Dear ImGui), `src/thumb` the Explorer thumbnail provider (`IThumbnailProvider` with a CPU rasteriser), `installer` the setup.
 

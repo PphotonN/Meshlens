@@ -10,11 +10,13 @@
 //   Start menu     %APPDATA%\Microsoft\Windows\Start Menu\Programs\Meshlens.lnk
 //   thumbnails     COM class + IThumbnailProvider handler for every format (HKCU\Software\Classes)
 //   Open with      ProgID Meshlens.Model and Applications\Meshlens.exe
+//   Default apps   Capabilities in HKCU\Software\Meshlens + RegisteredApplications, so Settings lists Meshlens;
+//                  "default viewer" runs Meshlens.exe --make-default (free formats + Settings for the rest)
 //   settings       HKCU\Software\Meshlens (language, units, window; what Setup changed, to undo it)
 //
 // Explorer is never restarted: that breaks virtual desktops and desktop replacements.
 //
-// Setup command line:     /S silent with defaults · /D=<folder> · /NOLAUNCH · /NOTHUMBS
+// Setup command line:     /S silent with defaults · /D=<folder> · /NOLAUNCH · /NOTHUMBS · /DEFAULT
 // Uninstall command line: /S silent
 
 using System;
@@ -86,6 +88,9 @@ namespace MeshlensSetup
         public const string BackupKey = @"Software\Meshlens\Replaced";
         public const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\Meshlens";
         public const string ApprovedKey = @"Software\Microsoft\Windows\CurrentVersion\Shell Extensions\Approved";
+        public const string CapabilitiesKey = @"Software\Meshlens\Capabilities";
+        public const string RegisteredAppsKey = @"Software\RegisteredApplications";
+        public const string ToastsKey = @"Software\Microsoft\Windows\CurrentVersion\ApplicationAssociationToasts";
         public const string Exe = "Meshlens.exe", Dll = "MeshlensThumb.dll", Uninstaller = "Uninstall.exe";
 
         public static readonly string[] Extensions =
@@ -179,7 +184,12 @@ namespace MeshlensSetup
                 }
                 Set(@"Software\Classes\" + e + @"\OpenWithProgids", ProgId, "");
                 Set(@"Software\Classes\Applications\" + Exe + @"\SupportedTypes", e, "");
+                Set(CapabilitiesKey + @"\FileAssociations", e, ProgId);
             }
+            Set(CapabilitiesKey, "ApplicationName", "Meshlens");
+            Set(CapabilitiesKey, "ApplicationDescription", L.T("Швидкий перегляд 3D-моделей", "Fast 3D model viewer"));
+            Set(CapabilitiesKey, "ApplicationIcon", "\"" + exe + "\",0");
+            Set(RegisteredAppsKey, "Meshlens", CapabilitiesKey);
             Set(AppKey, "InstallDir", folder);
             Set(AppKey, "Extensions", string.Join(";", Extensions));
 
@@ -221,11 +231,23 @@ namespace MeshlensSetup
             UnregisterThumbnails();
             foreach (string e in Extensions)
             {
+                // a format Meshlens took as default goes back to what it had (or to nothing)
+                string cls = @"Software\Classes\" + e;
+                string old = null;
+                using (var b = CU.OpenSubKey(BackupKey)) if (b != null) old = b.GetValue(cls) as string;
+                using (var k = CU.OpenSubKey(cls, true))
+                    if (k != null && string.Equals(k.GetValue("") as string, ProgId, StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (old != null) k.SetValue("", old);
+                        else k.DeleteValue("", false);
+                    }
+                using (var t = CU.OpenSubKey(ToastsKey, true)) if (t != null) t.DeleteValue(ProgId + "_" + e, false);
                 using (var k = CU.OpenSubKey(@"Software\Classes\" + e + @"\OpenWithProgids", true))
                     if (k != null) k.DeleteValue(ProgId, false);
             }
             CU.DeleteSubKeyTree(@"Software\Classes\" + ProgId, false);
             CU.DeleteSubKeyTree(@"Software\Classes\Applications\" + Exe, false);
+            using (var r = CU.OpenSubKey(RegisteredAppsKey, true)) if (r != null) r.DeleteValue("Meshlens", false);
             CU.DeleteSubKeyTree(AppKey, false);
             CU.DeleteSubKeyTree(UninstallKey, false);
             try { File.Delete(StartMenuLink); } catch { }
@@ -371,24 +393,26 @@ namespace MeshlensSetup
 #else
     internal sealed class Options
     {
-        public bool Silent, Launch = true, StartMenu = true, Thumbnails = true;
+        public bool Silent, Launch = true, StartMenu = true, Thumbnails = true, Default = true;
         public string Folder;
+        private bool DefaultAsked;
 
         public Options(string[] args)
         {
             string existing = Shell.InstalledFolder();
             Folder = existing ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Meshlens");
             // an update keeps the earlier choice
-            if (existing != null) Thumbnails = Shell.ThumbnailsRegistered();
+            if (existing != null) { Thumbnails = Shell.ThumbnailsRegistered(); Default = false; } // an update does not ask again
             foreach (string a in args)
             {
                 string u = a.ToUpperInvariant();
                 if (u == "/S") Silent = true;
                 else if (u == "/NOLAUNCH") Launch = false;
                 else if (u == "/NOTHUMBS") Thumbnails = false;
+                else if (u == "/DEFAULT") DefaultAsked = true;
                 else if (u.StartsWith("/D=")) Folder = Path.GetFullPath(a.Substring(3).Trim('"'));
             }
-            if (Silent) Launch = false;
+            if (Silent) { Launch = false; Default = DefaultAsked; } // silent: only when asked for
         }
     }
 
@@ -438,6 +462,14 @@ namespace MeshlensSetup
             string exe = Path.Combine(target, Shell.Exe);
             if (o.StartMenu) Shell.Shortcut(Shell.StartMenuLink, exe, target);
             else { try { File.Delete(Shell.StartMenuLink); } catch { } }
+            if (o.Default)
+            {
+                report(0.95, L.T("Meshlens стає типовим переглядачем…", "Making Meshlens the default viewer…"));
+                // the viewer does it (the same code as its settings button); formats the user gave to another
+                // program can only change in Settings, which it opens on Meshlens's page
+                try { using (var p = Process.Start(new ProcessStartInfo(exe, "--make-default") { UseShellExecute = false })) p.WaitForExit(15000); }
+                catch { }
+            }
 
             // installed somewhere else before: that copy is no longer registered
             if (old != null && !string.Equals(old.TrimEnd('\\'), target, StringComparison.OrdinalIgnoreCase))
@@ -461,7 +493,7 @@ namespace MeshlensSetup
         private readonly bool dark;
         private readonly Color back, card, text, sub, accent, accentText, stroke;
         private readonly TextBox folder = new TextBox();
-        private readonly CheckBox thumbnails = new CheckBox(), startMenu = new CheckBox(), launch = new CheckBox();
+        private readonly CheckBox thumbnails = new CheckBox(), makeDefault = new CheckBox(), startMenu = new CheckBox(), launch = new CheckBox();
         private readonly Button install = new Button(), cancel = new Button(), browse = new Button();
         private readonly ProgressBar progress = new ProgressBar();
         private readonly Label status = new Label();
@@ -497,7 +529,7 @@ namespace MeshlensSetup
             ForeColor = text;
             AutoScaleMode = AutoScaleMode.None;
             using (var g = CreateGraphics()) k = g.DpiX / 96f;
-            ClientSize = Z(560, 430);
+            ClientSize = Z(560, 460);
 
             var logo = new PictureBox { Image = new Icon(Icon, 64, 64).ToBitmap(), SizeMode = PictureBoxSizeMode.Zoom, Bounds = R(28, 26, 56, 56) };
             var title = new Label { Text = "Meshlens", Font = new Font("Segoe UI Variable Display", 20f, FontStyle.Bold), AutoSize = true, Location = P(95, 20), ForeColor = text };
@@ -514,7 +546,7 @@ namespace MeshlensSetup
             };
             Controls.AddRange(new Control[] { logo, title, subtitle, version });
 
-            optionsPanel.Bounds = R(24, 118, 512, 226);
+            optionsPanel.Bounds = R(24, 118, 512, 256);
             optionsPanel.BackColor = card;
             optionsPanel.Paint += (s, e) => { using (var pen = new Pen(stroke)) e.Graphics.DrawRectangle(pen, 0, 0, optionsPanel.Width - 1, optionsPanel.Height - 1); };
             Controls.Add(optionsPanel);
@@ -532,27 +564,28 @@ namespace MeshlensSetup
             optionsPanel.Controls.AddRange(new Control[] { folderLabel, folder, browse });
 
             Check(thumbnails, L.T("Мініатюри 3D-моделей у Провіднику", "3D model thumbnails in Explorer"), o.Thumbnails, 86);
-            Check(startMenu, L.T("Ярлик у меню «Пуск»", "Shortcut in the Start menu"), o.StartMenu, 116);
-            Check(launch, L.T("Запустити Meshlens після встановлення", "Start Meshlens when done"), o.Launch, 146);
+            Check(makeDefault, L.T("Відкривати 3D-файли в Meshlens (типовий переглядач)", "Open 3D files in Meshlens (default viewer)"), o.Default, 116);
+            Check(startMenu, L.T("Ярлик у меню «Пуск»", "Shortcut in the Start menu"), o.StartMenu, 146);
+            Check(launch, L.T("Запустити Meshlens після встановлення", "Start Meshlens when done"), o.Launch, 176);
             optionsPanel.Controls.Add(new Label
             {
                 Text = L.T("Без прав адміністратора · лише для вашого облікового запису", "No administrator rights · for your account only"),
-                AutoSize = true, Location = P(18, 190), ForeColor = sub, BackColor = card,
+                AutoSize = true, Location = P(18, 220), ForeColor = sub, BackColor = card,
             });
 
-            progress.Bounds = R(24, 358, 512, 6);
+            progress.Bounds = R(24, 388, 512, 6);
             progress.Visible = false;
-            status.Bounds = R(24, 372, 286, 52);
+            status.Bounds = R(24, 402, 286, 52);
             status.ForeColor = sub;
             Controls.AddRange(new Control[] { progress, status });
 
             Style(install, true);
             install.Text = existing != null ? L.T("Оновити", "Update") : L.T("Встановити", "Install");
-            install.Bounds = R(316, 378, 120, 34);
+            install.Bounds = R(316, 408, 120, 34);
             install.Click += delegate { if (finished) Close(); else Start(); };
             Style(cancel, false);
             cancel.Text = L.T("Скасувати", "Cancel");
-            cancel.Bounds = R(444, 378, 92, 34);
+            cancel.Bounds = R(444, 408, 92, 34);
             cancel.Click += delegate { Close(); };
             Controls.AddRange(new Control[] { install, cancel });
             AcceptButton = install;
@@ -609,6 +642,7 @@ namespace MeshlensSetup
         {
             options.Folder = folder.Text.Trim();
             options.Thumbnails = thumbnails.Checked;
+            options.Default = makeDefault.Checked;
             options.StartMenu = startMenu.Checked;
             options.Launch = launch.Checked;
             try { options.Folder = Path.GetFullPath(options.Folder); }

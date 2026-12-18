@@ -78,10 +78,10 @@ target_link_libraries(mlcore PUBLIC assimp)
 # ---------------- viewer ----------------
 add_executable(Meshlens WIN32
   src/viewer/main.cpp src/viewer/Scene.cpp src/viewer/Renderer.cpp
-  src/viewer/UI.cpp src/viewer/Textures.cpp src/viewer/app.rc)
+  src/viewer/UI.cpp src/viewer/Textures.cpp src/viewer/Assoc.cpp src/viewer/app.rc)
 configure_file(src/Version.h.in ${CMAKE_BINARY_DIR}/generated/Version.h @ONLY)
 target_include_directories(Meshlens PRIVATE src/viewer ${CMAKE_BINARY_DIR}/generated)
-target_link_libraries(Meshlens PRIVATE mlcore imgui glad glfw opengl32 comdlg32 shell32 dwmapi)
+target_link_libraries(Meshlens PRIVATE mlcore imgui glad glfw opengl32 comdlg32 shell32 shlwapi dwmapi)
 
 # ---------------- Explorer thumbnail provider ----------------
 add_library(MeshlensThumb SHARED
